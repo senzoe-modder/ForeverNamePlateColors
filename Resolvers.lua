@@ -34,9 +34,20 @@ local questUnitCache = {}
 local lastTaggedCleanupTime = 0
 local lastQuestCacheGenSeen = -1
 
+local function IsSecretVal(val)
+    if not issecretvalue then return false end
+    local ok, isSec = pcall(issecretvalue, val)
+    return ok and isSec == true
+end
+
 local function IsSafeString(val)
-    if type(val) ~= "string" or val == "" then return false end
-    if issecretvalue and issecretvalue(val) then return false end
+    if IsSecretVal(val) then return false end
+    local okType, t = pcall(type, val)
+    if not okType or t ~= "string" then return false end
+    local okEmpty, isEmpty = pcall(function() return val == "" end)
+    if not okEmpty or isEmpty then return false end
+    local okConcat, _ = pcall(function() return val .. "" end)
+    if not okConcat then return false end
     return true
 end
 
@@ -403,7 +414,7 @@ end
 
 local function AddTurnInNPC(rawTarget, isQuestComplete)
     if not IsSafeString(rawTarget) then return end
-    local npc = rawTarget:match("^([^%.%!%?,\\n]+)") or rawTarget
+    local npc = rawTarget:match("^([^%.%!%?,\n]+)") or rawTarget
     npc = npc:lower()
     local afterTo = npc:match("^.+%s+to%s+(.+)$")
     if afterTo and afterTo ~= "" then
@@ -436,20 +447,20 @@ local function ScanTextForTurnInNPCs(text, isQuestComplete)
     if lower == "" then return end
 
     local patterns = {
-        "speak with%s+([^%.%!%?,\\n]+)",
-        "speak to%s+([^%.%!%?,\\n]+)",
-        "talk to%s+([^%.%!%?,\\n]+)",
-        "talk with%s+([^%.%!%?,\\n]+)",
-        "return to%s+([^%.%!%?,\\n]+)",
-        "report to%s+([^%.%!%?,\\n]+)",
+        "speak with%s+([^%.%!%?,\n]+)",
+        "speak to%s+([^%.%!%?,\n]+)",
+        "talk to%s+([^%.%!%?,\n]+)",
+        "talk with%s+([^%.%!%?,\n]+)",
+        "return to%s+([^%.%!%?,\n]+)",
+        "report to%s+([^%.%!%?,\n]+)",
         "see%s+([%a'%-%s]+)%s+in%s+",
         "see%s+([%a'%-%s]+)%s+at%s+",
         "find%s+([%a'%-%s]+)%s+in%s+",
         "find%s+([%a'%-%s]+)%s+at%s+",
-        "deliver%s+.-%s+to%s+([^%.%!%?,\\n]+)",
-        "bring%s+.-%s+to%s+([^%.%!%?,\\n]+)",
-        "take%s+.-%s+to%s+([^%.%!%?,\\n]+)",
-        "give%s+.-%s+to%s+([^%.%!%?,\\n]+)",
+        "deliver%s+.-%s+to%s+([^%.%!%?,\n]+)",
+        "bring%s+.-%s+to%s+([^%.%!%?,\n]+)",
+        "take%s+.-%s+to%s+([^%.%!%?,\n]+)",
+        "give%s+.-%s+to%s+([^%.%!%?,\n]+)",
     }
 
     for _, pat in ipairs(patterns) do
@@ -971,7 +982,7 @@ local function HasIncompletePlayerObjectiveOnUnitFallback(lowerName, lines, coun
         return true
     end
 
-    if lowerName and #lowerName >= 4 and next(incompleteObjectiveTargets) ~= nil then
+    if lowerName and #lowerName >= 5 and next(incompleteObjectiveTargets) ~= nil then
         local stemName = lowerName:gsub("s$", "")
         for targetName in pairs(incompleteObjectiveTargets) do
             local stemTarget = targetName:gsub("s$", "")
@@ -1004,12 +1015,10 @@ local function HasIncompletePlayerObjectiveOnUnitFallback(lowerName, lines, coun
                 if curNum and reqNum and reqNum > 0 and curNum < reqNum then
                     if not IsPartyMemberProgressLine(lowerLine) then
                         local cleanTarget = parsedTarget or ""
-                        if cleanTarget == ""
-                            or not lowerName
-                            or underPlayerIncompleteQuest
-                            or next(incompleteQuestTitles) ~= nil
-                            or cleanTarget:find(lowerName, 1, true)
-                            or lowerName:find(cleanTarget, 1, true) then
+                        if lowerName and #lowerName >= 4 and (
+                            cleanTarget:find(lowerName, 1, true)
+                            or lowerName:find(cleanTarget, 1, true)
+                        ) then
                             return true
                         end
                     end
@@ -1058,6 +1067,14 @@ local function CheckActiveQuestUnitInternal(unit, uf)
             end
         end
 
+        if next(questieMobNpcIDs) == nil and next(questieTurnInNpcIDs) == nil then
+            local now = (GetTime and GetTime()) or 0
+            if (now - lastQuestieEmptyRetryTime) >= 2.0 then
+                lastQuestieEmptyRetryTime = now
+                FNC:RebuildQuestCache()
+            end
+        end
+
         if not hasUnrecognizedQuest then
             return false
         end
@@ -1080,7 +1097,7 @@ local function CheckActiveQuestUnitInternal(unit, uf)
         return true
     end
 
-    if lowerName and #lowerName >= 4 and next(incompleteQuestTitles) ~= nil then
+    if lowerName and #lowerName >= 5 and next(incompleteQuestTitles) ~= nil then
         if questTextCorpus:find(lowerName, 1, true) then
             return true
         end
@@ -1119,13 +1136,15 @@ function FNC:IsActiveQuestUnit(unit, uf)
 
     local now = GetTime and GetTime() or 0
     local cached = questUnitCache[guid]
-    if cached and (now - cached.t) < 0.50 then
+    if cached and (now - cached.t) < 0.15 then
         return cached.res
     end
 
     local ok, result = pcall(CheckActiveQuestUnitInternal, unit, uf)
     local res = ok and result == true
-    questUnitCache[guid] = { res = res, t = now }
+    if res or questieCacheActive then
+        questUnitCache[guid] = { res = res, t = now }
+    end
     return res
 end
 

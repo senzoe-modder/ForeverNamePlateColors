@@ -334,8 +334,8 @@ local function SetHealthBarAndLevelVisible(uf, hb, nameFS, visible)
         HideWidgetForHeadline(uf.highLevelTexture)
         HideWidgetForHeadline(uf.classificationIndicator)
     else
-        SafeSetShown(uf.HealthBarsContainer, true)
-        SafeSetShown(hb, true)
+        RestoreWidgetFromHeadline(uf.HealthBarsContainer)
+        RestoreWidgetFromHeadline(hb)
         RestoreWidgetFromHeadline(uf.level)
         RestoreWidgetFromHeadline(uf.LevelFrame)
         RestoreWidgetFromHeadline(uf.highLevelTexture)
@@ -349,8 +349,11 @@ end
 local function ApplySubtitle(uf, nameFS, showSubtitle, subtitleText, color)
     local subFS = customSubtitles[uf]
     if not showSubtitle or not IsSafeString(subtitleText) then
-        if subFS and subFS:IsShown() then
-            subFS:Hide()
+        if subFS then
+            subFS:SetText("")
+            if subFS:IsShown() then
+                subFS:Hide()
+            end
         end
         return
     end
@@ -481,8 +484,11 @@ function FNC:ResetUnitFrame(uf)
         end
     end
 
-    if customSubtitles[uf] and customSubtitles[uf]:IsShown() then
-        customSubtitles[uf]:Hide()
+    if customSubtitles[uf] then
+        customSubtitles[uf]:SetText("")
+        if customSubtitles[uf]:IsShown() then
+            customSubtitles[uf]:Hide()
+        end
     end
 
     uf._fncUpdating = false
@@ -563,18 +569,25 @@ function FNC:UpdateUnitFrameNow(uf, unit)
         end
     end
 
-    -- Apply Health Bar & Level visibility and color (ActiveQuestUnit friendly NPCs inherit NPC headline mode)
-    local showHealthBar = not (matchedCfg.hasHealthBarOption and matchedCat.showHealthBar == false)
-    if matchedCfg.key == "ActiveQuestUnit" then
-        if canAttack then
-            showHealthBar = true
-        elseif npcCat and npcCat.enabled then
-            showHealthBar = (npcCat.showHealthBar ~= false)
-        else
-            showHealthBar = false
+    -- Apply Health Bar & Level visibility (only categories with hasHealthBarOption or friendly ActiveQuestUnit manage headline visibility)
+    local controlsHealthBarVisibility = (matchedCfg.hasHealthBarOption == true)
+        or (matchedCfg.key == "ActiveQuestUnit" and not canAttack)
+
+    local showHealthBar = true
+    if controlsHealthBarVisibility then
+        if matchedCfg.hasHealthBarOption then
+            showHealthBar = (matchedCat.showHealthBar ~= false)
+        elseif matchedCfg.key == "ActiveQuestUnit" and not canAttack then
+            if npcCat and npcCat.enabled then
+                showHealthBar = (npcCat.showHealthBar ~= false)
+            else
+                showHealthBar = false
+            end
         end
+        SetHealthBarAndLevelVisible(uf, hb, nameFS, showHealthBar)
+    else
+        SetHealthBarAndLevelVisible(uf, hb, nameFS, true)
     end
-    SetHealthBarAndLevelVisible(uf, hb, nameFS, showHealthBar)
 
     if hb and showHealthBar and (not isTapDenied) then
         if matchedCfg.hasHealthOption and activeStyle.healthEnabled and activeStyle.colorHealth then
@@ -585,7 +598,7 @@ function FNC:UpdateUnitFrameNow(uf, unit)
 
     -- Apply Name text and color (SetText first so SetTextColor sticks cleanly afterward)
     if nameFS then
-        if not showHealthBar then
+        if controlsHealthBarVisibility and not showHealthBar then
             local unitName = UnitName(unit)
             if IsSafeString(unitName) then
                 local currentText = nameFS:GetText()
@@ -625,23 +638,20 @@ function FNC:UpdateUnitFrameNow(uf, unit)
         end
     end
 
-    -- Apply NPC Title or Minion Owner subtitle
-    local hasSubtitleCapable = matchedCfg.hasSubtitleOption or (matchedCfg.key == "ActiveQuestUnit" and (not canAttack))
-    if nameFS and hasSubtitleCapable then
-        if subtitleEnabled then
-            local subText = (FNC.GetNPCSubtitle and FNC:GetNPCSubtitle(unit) or nil)
-            local subColor = activeStyle.colorSubtitle
-            if matchedCfg.key == "ActiveQuestUnit" then
-                subColor = (matchedCat.nameEnabled and matchedCat.colorName)
-                    or (npcCat and npcCat.colorSubtitle)
-                    or matchedCat.colorName
-            end
-            ApplySubtitle(uf, nameFS, true, subText, subColor)
-        else
-            ApplySubtitle(uf, nameFS, false)
+    -- Apply NPC Title or Minion Owner subtitle (strictly restricted to non-player subtitle-capable units)
+    local hasSubtitleCapable = (not isUnitPlayer)
+        and (matchedCfg.hasSubtitleOption or (matchedCfg.key == "ActiveQuestUnit" and (not canAttack)))
+    if nameFS and hasSubtitleCapable and subtitleEnabled then
+        local subText = (FNC.GetNPCSubtitle and FNC:GetNPCSubtitle(unit) or nil)
+        local subColor = activeStyle.colorSubtitle
+        if matchedCfg.key == "ActiveQuestUnit" then
+            subColor = (matchedCat.nameEnabled and matchedCat.colorName)
+                or (npcCat and npcCat.colorSubtitle)
+                or matchedCat.colorName
         end
-    elseif customSubtitles[uf] and customSubtitles[uf]:IsShown() then
-        customSubtitles[uf]:Hide()
+        ApplySubtitle(uf, nameFS, true, subText, subColor)
+    else
+        ApplySubtitle(uf, nameFS, false)
     end
 
     uf._fncUpdating = false

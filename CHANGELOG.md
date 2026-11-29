@@ -1,5 +1,13 @@
 # Changelog
 
+# v1.4.14
+* Fixed more bugs
+
+***
+
+# v1.4.13
+* Fixed bug with party members not displaying assigned colors
+
 ***
 
 # v1.4.13
